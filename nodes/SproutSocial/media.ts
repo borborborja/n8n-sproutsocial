@@ -1,8 +1,10 @@
-import type { IExecuteFunctions } from 'n8n-workflow';
+import type { IBinaryKeyData, IExecuteFunctions } from 'n8n-workflow';
 import { completeMedia, mediaChunks, mediaForm, partSize, record, rows, singleUploadLimit } from './api';
 import type { ApiRequest, ApiResponse, MediaPart, Request } from './api';
 
-type Media = { url: string } | { metadata: Omit<MediaPart, 'content'>; stream: () => AsyncIterable<Buffer> };
+export type Media = { url: string } | { metadata: Omit<MediaPart, 'content'>; stream: () => AsyncIterable<Buffer> };
+
+type ReadParameter = (name: string, fallback?: unknown) => unknown;
 
 export function readMedia(
 	context: IExecuteFunctions,
@@ -65,21 +67,73 @@ export async function uploadMedia(
 	return request({ ...call, ...form, retry: operation === 'uploadMediaPart' });
 }
 
-export async function uploadDraftPhoto(
-	context: IExecuteFunctions,
-	index: number,
-	request: Request,
-	path: string,
-	property: string,
-	url?: string,
-): Promise<string> {
-	const media = readMedia(context, index, property, url);
-	if ('metadata' in media) {
-		const mimeType = media.metadata.mimeType?.toLowerCase();
-		if (mimeType && mimeType !== 'application/octet-stream' && !mimeType.startsWith('image/')) {
-			throw new Error('Photo Binary Property must contain an image.');
+function readPhotoUrls(value: unknown): string[] {
+	let urls = value;
+	if (typeof urls === 'string') {
+		const text = urls.trim();
+		if (text.startsWith('[')) {
+			try { urls = JSON.parse(text) as unknown; } catch { throw new Error('Photo URLs must be valid JSON or one URL per line.'); }
+		} else {
+			urls = text.split(/\r?\n/);
 		}
 	}
+	if (!Array.isArray(urls) || urls.some((url: unknown) => typeof url !== 'string')) {
+		throw new Error('Photo URLs must be a list of URL strings.');
+	}
+	return (urls as string[]).map((url) => url.trim()).filter(Boolean);
+}
+
+export function readDraftPhotos(
+	context: IExecuteFunctions,
+	index: number,
+	binary: IBinaryKeyData | undefined,
+	read: ReadParameter,
+): Media[] {
+	const fromUrl = (url: string) => readMedia(context, index, '', url);
+	const fromBinary = (property: string) => {
+		const media = readMedia(context, index, property);
+		if ('metadata' in media) {
+			const mimeType = media.metadata.mimeType?.toLowerCase();
+			if (mimeType && mimeType !== 'application/octet-stream' && !mimeType.startsWith('image/')) {
+				throw new Error(`Photo Binary Property ${property} must contain an image.`);
+			}
+		}
+		return media;
+	};
+	switch (read('photoSource', 'none')) {
+		case 'none': return [];
+		case 'binary': return [fromBinary(String(read('photoBinaryPropertyName', 'data')))];
+		case 'url': {
+			const urls = readPhotoUrls(read('photoUrl', ''));
+			if (!urls.length) throw new Error('Enter at least one URL in Photo URLs.');
+			return urls.map(fromUrl);
+		}
+		case 'allBinary': {
+			const prefix = String(read('photoBinaryPrefix', ''));
+			const properties = Object.entries(binary ?? {})
+				.filter(([name, file]) => name.startsWith(prefix) && file.mimeType?.toLowerCase().startsWith('image/'))
+				.map(([name]) => name)
+				.sort((first, second) => first.localeCompare(second, undefined, { numeric: true }));
+			if (!properties.length) throw new Error('No matching binary images were found. Check the Binary Field Prefix and workflow input.');
+			return properties.map(fromBinary);
+		}
+		case 'multiple': {
+			const { items } = record(read('photos', {}));
+			if (!Array.isArray(items) || !items.length) throw new Error('Add at least one photo in Photos.');
+			return items.map((item: unknown) => {
+				const photo = record(item);
+				if (photo.source === 'url') return fromUrl(String(photo.url ?? ''));
+				if (photo.source === undefined || photo.source === 'binary') {
+					return fromBinary(String(photo.binaryPropertyName ?? 'data'));
+				}
+				throw new Error('Choose a valid source for each photo.');
+			});
+		}
+		default: throw new Error('Choose a valid Photo Source. For links, select Public URLs and enter them in Photo URLs.');
+	}
+}
+
+export async function uploadDraftPhoto(request: Request, path: string, media: Media): Promise<string> {
 	const response = await uploadMedia(request, { method: 'POST', path }, media, 'uploadMedia', 0);
 	const mediaId = record(rows(response.body)?.[0]).media_id ?? record(response.body).media_id;
 	if (typeof mediaId !== 'string' || !mediaId.trim()) {

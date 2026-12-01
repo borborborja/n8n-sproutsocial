@@ -146,6 +146,8 @@ test('draft photo options show only the applicable source field', () => {
 	assert.equal(none.photoSource, 'none');
 	assert.equal(none.photoBinaryPropertyName, undefined);
 	assert.equal(none.photoUrl, undefined);
+	assert.equal(none.photos, undefined);
+	assert.equal(none.photoBinaryPrefix, undefined);
 	const binary = resolveParameters('publishing', 'createDraft', { photoSource: 'binary' }, 2);
 	assert.equal(binary.photoBinaryPropertyName, 'data');
 	assert.equal(binary.photoUrl, undefined);
@@ -154,6 +156,11 @@ test('draft photo options show only the applicable source field', () => {
 	}, 2);
 	assert.equal(url.photoUrl, 'https://example.test/a.jpg');
 	assert.equal(url.photoBinaryPropertyName, undefined);
+	const photoUrls = operationProperties.find(property => property.name === 'photoUrl');
+	assert.equal(photoUrls.displayName, 'Photo URLs');
+	assert.equal(photoUrls.typeOptions.rows, 4);
+	const list = ['https://example.test/a.jpg', 'https://example.test/b.jpg'];
+	assert.deepEqual(resolveParameters('publishing', 'createDraft', { photoSource: 'url', photoUrl: list }, 2).photoUrl, list);
 	assert.equal(resolveParameters('analytics', 'getPostAnalytics', {}, 2).photoSource, undefined);
 
 	const notice = operationProperties.find(property => property.name === 'xPhotoAltNotice');
@@ -162,8 +169,38 @@ test('draft photo options show only the applicable source field', () => {
 	}, 2);
 	assert.equal(notice.type, 'notice');
 	assert.equal(NodeHelpers.displayParameter(xDraft, notice, { typeVersion: 2 }), true);
+	for (const photoSource of ['multiple', 'allBinary']) {
+		assert.equal(NodeHelpers.displayParameter({ ...xDraft, photoSource }, notice, { typeVersion: 2 }), true);
+	}
 	assert.equal(NodeHelpers.displayParameter({ ...xDraft, draftNetwork: 'instagram' }, notice, { typeVersion: 2 }), false);
 	assert.equal(NodeHelpers.displayParameter({ ...xDraft, photoSource: 'none' }, notice, { typeVersion: 2 }), false);
+});
+
+test('draft editor resolves an ordered mixed-photo collection and automatic image prefix', () => {
+	const photos = operationProperties.find(property => property.name === 'photos');
+	assert.equal(photos.type, 'fixedCollection');
+	assert.equal(photos.typeOptions.multipleValues, true);
+	for (const version of [1, 2]) {
+		const mixed = resolveParameters('publishing', 'createDraft', {
+			photoSource: 'multiple',
+			photos: { items: [
+				{ source: 'binary', binaryPropertyName: 'cover', url: 'https://example.test/unused.jpg' },
+				{ source: 'url', binaryPropertyName: 'unused', url: 'https://example.test/second.jpg' },
+				{},
+			] },
+		}, version);
+		assert.deepEqual(mixed.photos.items, [
+			{ source: 'binary', binaryPropertyName: 'cover' },
+			{ source: 'url', url: 'https://example.test/second.jpg' },
+			{ source: 'binary', binaryPropertyName: 'data' },
+		]);
+		assert.equal(mixed.photoBinaryPrefix, undefined);
+		const all = resolveParameters('publishing', 'createDraft', { photoSource: 'allBinary', photoBinaryPrefix: 'photo_' }, version);
+		assert.equal(all.photoBinaryPrefix, 'photo_');
+		assert.equal(all.photos, undefined);
+		assert.equal(all.photoBinaryPropertyName, undefined);
+		assert.equal(all.photoUrl, undefined);
+	}
 });
 
 test('analytics sends exact API names and preserves filter expressions containing commas', () => {

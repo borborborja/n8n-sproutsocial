@@ -55,6 +55,50 @@ function networkName(key: string): string {
 	return key.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
 }
 
+// Published image counts in Sprout's Image Requirements per Network.
+const photoLimits: Record<string, number> = {
+	facebook: 10,
+	google_my_business: 1,
+	instagram: 20,
+	linkedin: 20,
+	pinterest: 1,
+	threads: 20,
+	tiktok: 35,
+	twitter: 4,
+	youtube: 10,
+};
+
+const photoLimitAliases: Record<string, string> = {
+	facebook_page: 'facebook',
+	fb_page: 'facebook',
+	fb_instagram_account: 'instagram',
+	google_business_profile: 'google_my_business',
+	instagram_business: 'instagram',
+	instagram_creator: 'instagram',
+	linkedin_company: 'linkedin',
+	linkedin_personal: 'linkedin',
+};
+
+export function validateDraftPhotoLimit(profiles: Array<Record<string, unknown>>, existing: unknown[], newCount: number): void {
+	const photoCount = existing.filter((attachment) => record(attachment).media_type === 'PHOTO').length + newCount;
+	let exceeded: { name: string; maximum: number; count: number } | undefined;
+	for (const profile of profiles) {
+		const key = normalizeNetwork(profile.network_type);
+		if (!key) continue;
+		const network = Object.hasOwn(photoLimitAliases, key) ? photoLimitAliases[key] : key;
+		if (!Object.hasOwn(photoLimits, network)) continue;
+		const maximum = photoLimits[network];
+		const count = network === 'instagram' ? existing.length + newCount : photoCount;
+		if (count > maximum && (!exceeded || maximum < exceeded.maximum)) {
+			exceeded = { name: networkName(network), maximum, count };
+		}
+	}
+	if (exceeded) {
+		const unit = exceeded.name === 'Instagram' ? 'items in a carousel' : 'photos per post';
+		throw new Error(`${exceeded.name} allows at most ${exceeded.maximum} ${unit}. The draft has ${exceeded.count}.`);
+	}
+}
+
 function sortAndDeduplicate(options: INodePropertyOptions[]): INodePropertyOptions[] {
 	return [...new Map(options.map((option) => [option.value, option])).values()]
 		.sort((first, second) => first.name.localeCompare(second.name, undefined, { numeric: true }));

@@ -21,8 +21,9 @@ import {
 	SproutHttpError,
 } from './api';
 import type { ApiRequest, ApiResponse, Request } from './api';
-import { credentialNames, draftLoadOptions, profilesInDraftGroup } from './draftOptions';
-import { readMedia, uploadDraftPhoto, uploadMedia } from './media';
+import { credentialNames, draftLoadOptions, profilesInDraftGroup, validateDraftPhotoLimit } from './draftOptions';
+import { readDraftPhotos, readMedia, uploadDraftPhoto, uploadMedia } from './media';
+import type { Media } from './media';
 import { buildOperationBody, operationDefinitions, operationProperties } from './operations';
 
 const operations = Object.entries(operationDefinitions);
@@ -184,7 +185,7 @@ async function validateDraftSelection(
 	customerId: unknown,
 	body: Record<string, unknown>,
 	cache: Map<string, unknown[]>,
-): Promise<void> {
+): Promise<Array<Record<string, unknown>>> {
 	const { group, profiles } = draftTargets(body);
 	const path = resolvePath(operationDefinitions.getProfiles.path, () => customerId);
 	const key = `${credential}:${path}`;
@@ -194,37 +195,41 @@ async function validateDraftSelection(
 		available = rows(profileResponse.body) ?? [];
 		cache.set(key, available);
 	}
-	const idsInGroup = new Set(profilesInDraftGroup(available, group).map((profile) => String(profile.customer_profile_id)));
-	if (profiles.some((id) => !idsInGroup.has(id))) {
+	const byId = new Map(profilesInDraftGroup(available, group)
+		.map((profile) => [String(profile.customer_profile_id ?? profile.id), profile]));
+	const selected = profiles.map((id) => byId.get(id)).filter((profile) => profile !== undefined);
+	if (selected.length !== profiles.length) {
 		throw new Error('Select profiles that belong to the chosen calendar group. Refresh the profile list if the group changed.');
 	}
+	return selected;
 }
 
 async function sendDraft(
-	context: IExecuteFunctions,
-	index: number,
 	request: Request,
 	call: ApiRequest,
 	customerId: unknown,
 	body: Record<string, unknown>,
-	read: (name: string, fallback?: unknown) => unknown,
+	photos: Media[],
+	attachments: unknown[],
 ): Promise<ApiResponse> {
 	const payload = { ...body, is_draft: true };
-	const source = read('photoSource', 'none');
-	if (source === 'none') return request({ ...call, body: payload });
-	if (source !== 'binary' && source !== 'url') throw new Error('Choose a valid photo source.');
-	draftTargets(body);
-	const attachments = body.media ?? [];
-	if (!Array.isArray(attachments)) throw new Error('Existing draft media must be a JSON array.');
+	if (!photos.length) return request({ ...call, body: payload });
 	const uploadPath = resolvePath(operationDefinitions.uploadMedia.path, () => customerId);
-	const property = String(read('photoBinaryPropertyName', 'data'));
-	const url = source === 'url' ? String(read('photoUrl', '')) : undefined;
-	const mediaId = await uploadDraftPhoto(context, index, request, uploadPath, property, url);
+	const uploaded: Array<{ media_id: string; media_type: 'PHOTO' }> = [];
+	for (const photo of photos) {
+		try {
+			uploaded.push({ media_id: await uploadDraftPhoto(request, uploadPath, photo), media_type: 'PHOTO' });
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			throw new Error(`Could not upload photo ${uploaded.length + 1} of ${photos.length}. ${detail}`, { cause: error });
+		}
+	}
 	try {
-		return await request({ ...call, body: { ...payload, media: [...attachments, { media_id: mediaId, media_type: 'PHOTO' }] } });
+		return await request({ ...call, body: { ...payload, media: [...attachments, ...uploaded] } });
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
-		throw new Error(`Draft creation did not complete after uploading photo ${mediaId}. ${detail}`, { cause: error });
+		const ids = uploaded.map((photo) => photo.media_id).join(', ');
+		throw new Error(`Draft creation did not complete after uploading media IDs ${ids}. ${detail}`, { cause: error });
 	}
 }
 
@@ -254,7 +259,7 @@ export class SproutSocial implements INodeType {
 		const results: INodeExecutionData[] = [];
 		const customers = new Map<string, ApiResponse>();
 		const draftProfiles = new Map<string, unknown[]>();
-		for (const [index] of this.getInputData().entries()) {
+		for (const [index, item] of this.getInputData().entries()) {
 			try {
 				const read = (name: string, fallback?: unknown) => this.getNodeParameter(name, index, fallback);
 				const authentication = String(read('authentication', 'apiToken'));
@@ -308,10 +313,19 @@ export class SproutSocial implements INodeType {
 				} else if (definition.kind === 'json') {
 					const payload = { ...buildOperationBody(operation, read), ...parseAdvancedBody(read('advancedBody', '{}')) };
 					if (operation === 'createDraft') {
-						if (read('selectionMode', 'id') === 'list') {
-							await validateDraftSelection(request, credential, customerId, payload, draftProfiles);
+						const photos = readDraftPhotos(this, index, item.binary, read);
+						const attachments = payload.media ?? [];
+						if (photos.length && !Array.isArray(attachments)) throw new Error('Existing draft media must be a JSON array.');
+						const existing = Array.isArray(attachments) ? attachments : [];
+						const addingMultiple = photos.length > 1
+							|| (photos.length === 1 && existing.some((attachment) => record(attachment).media_type === 'PHOTO'));
+						if (read('selectionMode', 'id') === 'list' || addingMultiple) {
+							const profiles = await validateDraftSelection(request, credential, customerId, payload, draftProfiles);
+							if (photos.length) validateDraftPhotoLimit(profiles, existing, photos.length);
+						} else if (photos.length) {
+							draftTargets(payload);
 						}
-						response = await sendDraft(this, index, request, call, customerId, payload, read);
+						response = await sendDraft(request, call, customerId, payload, photos, existing);
 					} else if (definition.pagination) {
 						const requested = String(read('postPaginationMode', 'page'));
 						let mode: 'page' | 'cursor' | 'guidAsc' | 'guidDesc' = definition.pagination;

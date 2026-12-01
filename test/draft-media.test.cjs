@@ -10,7 +10,7 @@ function success(...data) {
 	return { statusCode: 200, headers: {}, body: { data } };
 }
 
-function draftFixture(parameters, replies, { file, version = 2 } = {}) {
+function draftFixture(parameters, replies, { file, files = [], version = 2 } = {}) {
 	const input = {
 		operation: 'createDraft',
 		selectionMode: 'id',
@@ -21,9 +21,15 @@ function draftFixture(parameters, replies, { file, version = 2 } = {}) {
 		...parameters,
 	};
 	const calls = [];
+	const attachments = new Map((file ? [file, ...files] : files).map((attachment) => [attachment.property, attachment]));
+	const binary = Object.fromEntries([...attachments].map(([property, attachment]) => [property, {
+		data: '',
+		fileName: attachment.fileName ?? 'draft-photo.png',
+		mimeType: attachment.mimeType ?? 'image/png',
+	}]));
 	const node = new SproutSocial();
 	const context = {
-		getInputData: () => [{ json: {} }],
+		getInputData: () => [{ json: {}, binary }],
 		getNodeParameter: (key, _index, fallback) => input[key] ?? fallback,
 		getExecutionCancelSignal: () => undefined,
 		continueOnFail: () => true,
@@ -38,19 +44,154 @@ function draftFixture(parameters, replies, { file, version = 2 } = {}) {
 			},
 			assertBinaryData(index, property) {
 				assert.equal(index, 0);
-				if (file?.property !== property) throw new Error(`Missing binary property ${property}`);
-				return { fileName: 'draft-photo.png', mimeType: 'image/png' };
+				if (!attachments.has(property)) throw new Error(`Missing binary property ${property}`);
+				return binary[property];
 			},
 			async getBinaryDataBuffer(index, property) {
 				assert.equal(index, 0);
-				assert.equal(property, file?.property);
-				return file.bytes;
+				assert.ok(attachments.has(property));
+				return attachments.get(property).bytes;
 			},
 		},
 	};
 	const run = async () => (await node.execute.call(context))[0];
 	return { calls, run };
 }
+
+const packshotUrls = [
+	'https://example.test/one.jpg?token=red,green&size=100',
+	'https://example.test/two.jpg',
+	'https://example.test/three.jpg',
+];
+const listedProfile = { selectionMode: 'list', profileIds: ['30'] };
+const instagramProfiles = success({ customer_profile_id: 30, groups: [20], network_type: 'instagram' });
+const uploadedPhotos = ['new-first', 'new-second', 'new-third'].map((media_id) => ({ media_id, media_type: 'PHOTO' }));
+
+test('directs a URL entered as the source to the separate Photo URLs field', async () => {
+	const { run, calls } = draftFixture({ photoSource: packshotUrls[0] }, []);
+	assert.match((await run())[0].json.error, /select Public URLs and enter them in Photo URLs/);
+	assert.deepEqual(calls, []);
+});
+
+test('uploads newline, JSON and native arrays of photo URLs in order without splitting signed URLs at commas', async () => {
+	for (const photoUrl of [packshotUrls.join('\r\n'), JSON.stringify(packshotUrls), packshotUrls]) {
+		const { run, calls } = draftFixture({ ...listedProfile, photoSource: 'url', photoUrl }, [
+			instagramProfiles,
+			...uploadedPhotos.map(({ media_id }) => success({ media_id })),
+			success(draft),
+		]);
+
+		assert.deepEqual((await run())[0].json, draft);
+		const uploads = calls.filter(({ url }) => url === `${api}/media/`);
+		assert.deepEqual(uploads.map((call) => multipartContent(call).bytes.toString()), packshotUrls);
+		assert.equal(calls.at(-1).url, `${api}/publishing/posts`);
+		assert.deepEqual(calls.at(-1).body.media, uploadedPhotos);
+	}
+});
+
+test('uploads mixed binary and URL photos in the configured order after existing attachments', async () => {
+	const cover = { property: 'cover', bytes: Buffer.from([137, 80, 78, 71]) };
+	const { run, calls } = draftFixture({
+		...listedProfile,
+		photoSource: 'multiple',
+		photos: { items: [
+			{ source: 'binary', binaryPropertyName: 'cover' },
+			{ source: 'url', url: packshotUrls[0] },
+		] },
+		draftMedia: JSON.stringify([photo]),
+	}, [instagramProfiles, success(uploadedPhotos[0]), success(uploadedPhotos[1]), success(draft)], { file: cover });
+
+	assert.deepEqual((await run())[0].json, draft);
+	const uploads = calls.filter(({ url }) => url === `${api}/media/`).map(multipartContent);
+	assert.match(uploads[0].headers, /name="media"/);
+	assert.deepEqual(uploads[0].bytes, cover.bytes);
+	assert.match(uploads[1].headers, /name="media_url"/);
+	assert.equal(uploads[1].bytes.toString(), packshotUrls[0]);
+	assert.deepEqual(calls.at(-1).body.media, [photo, ...uploadedPhotos.slice(0, 2)]);
+});
+
+test('collects matching binary photos in natural field order and skips other files', async () => {
+	const files = [
+		{ property: 'photo_10', bytes: Buffer.from([10]) },
+		{ property: 'another_photo', bytes: Buffer.from([12]) },
+		{ property: 'photo_2', bytes: Buffer.from([2]) },
+		{ property: 'photo_1', mimeType: 'application/pdf', bytes: Buffer.from([1]) },
+		{ property: 'photo_0', bytes: Buffer.from([0]) },
+	];
+	const { run, calls } = draftFixture({ ...listedProfile, photoSource: 'allBinary', photoBinaryPrefix: 'photo_' }, [
+		instagramProfiles,
+		...uploadedPhotos.map((upload) => success(upload)),
+		success(draft),
+	], { files });
+
+	assert.deepEqual((await run())[0].json, draft);
+	const uploads = calls.filter(({ url }) => url === `${api}/media/`);
+	assert.deepEqual(uploads.map((call) => multipartContent(call).bytes[0]), [0, 2, 10]);
+	assert.deepEqual(calls.at(-1).body.media, uploadedPhotos);
+});
+
+test('rejects a malformed later URL before writing any attachment or draft', async () => {
+	const { run, calls } = draftFixture({
+		...listedProfile,
+		photoSource: 'url',
+		photoUrl: `${packshotUrls[0]}\nnot-a-photo-url`,
+	}, []);
+
+	assert.match((await run())[0].json.error, /public|https|valid.*url/i);
+	assert.deepEqual(calls, []);
+});
+
+test('stops at a failed second upload and never creates a partial draft', async () => {
+	const { run, calls } = draftFixture({
+		...listedProfile,
+		photoSource: 'url',
+		photoUrl: packshotUrls,
+	}, [
+		instagramProfiles,
+		success(uploadedPhotos[0]),
+		{ statusCode: 400, headers: {}, body: { error: 'Second photo rejected' } },
+	]);
+
+	assert.match((await run())[0].json.error, /HTTP 400.*Second photo rejected/);
+	assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
+		['GET', `${api}/metadata/customer`],
+		['POST', `${api}/media/`],
+		['POST', `${api}/media/`],
+	]);
+});
+
+test('rejects a fifth photo for X even when the draft also targets an Instagram profile', async () => {
+	const profiles = success(
+		{ customer_profile_id: 30, groups: [20], network_type: 'instagram' },
+		{ customer_profile_id: 31, groups: [20], network_type: 'twitter' },
+	);
+	const { run, calls } = draftFixture({
+		selectionMode: 'list',
+		profileIds: ['30', '31'],
+		photoSource: 'url',
+		photoUrl: [...packshotUrls, 'https://example.test/four.jpg'],
+		draftMedia: JSON.stringify([photo]),
+	}, [profiles]);
+
+	const { json } = (await run())[0];
+	assert.match(json.error, /\bX\b/i);
+	assert.match(json.error, /\b4\b/);
+	assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['GET', `${api}/metadata/customer`]]);
+});
+
+test('allows more than four photos when every selected network supports them', async () => {
+	const photoUrls = [...packshotUrls, 'https://example.test/four.jpg', 'https://example.test/five.jpg'];
+	const media = photoUrls.map((_url, index) => ({ media_id: `image-${index}`, media_type: 'PHOTO' }));
+	const { run, calls } = draftFixture({
+		profileIds: '30',
+		photoSource: 'url',
+		photoUrl: photoUrls.join('\n'),
+	}, [instagramProfiles, ...media.map((upload) => success(upload)), success(draft)]);
+
+	assert.deepEqual((await run())[0].json, draft);
+	assert.equal(calls.filter(({ url }) => url === `${api}/media/`).length, 5);
+	assert.deepEqual(calls.at(-1).body.media, media);
+});
 
 function multipartContent(call) {
 	const contentType = call.headers['Content-Type'];

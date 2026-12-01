@@ -1,5 +1,5 @@
 {
-  "name": "Sprout Social · Crear un borrador con foto",
+  "name": "Sprout Social · Crear un borrador con fotos",
   "nodes": [
     {
       "parameters": {
@@ -12,10 +12,10 @@
               "fieldType": "textarea"
             },
             {
-              "fieldLabel": "Foto",
+              "fieldLabel": "Fotos",
               "fieldName": "photo",
               "fieldType": "file",
-              "multipleFiles": false,
+              "multipleFiles": true,
               "acceptFileTypes": ".jpg,.jpeg,.png,.gif,.webp",
               "requiredField": true
             }
@@ -25,7 +25,7 @@
         "options": {}
       },
       "id": "4e37967d-a0b8-488b-b65e-00229e08066e",
-      "name": "Subir foto",
+      "name": "Subir fotos",
       "type": "n8n-nodes-base.formTrigger",
       "typeVersion": 2.4,
       "position": [0, 0],
@@ -38,25 +38,25 @@
         "operation": "createDraft",
         "selectionMode": "list",
         "draftText": "={{ $json.caption || '' }}",
-        "photoSource": "binary",
-        "photoBinaryPropertyName": "photo",
+        "photoSource": "allBinary",
+        "photoBinaryPrefix": "photo",
         "responseMode": "nativeResponse"
       },
       "id": "22a70f98-3257-478f-8841-fc733b275e8f",
-      "name": "Crear borrador con foto",
+      "name": "Crear borrador con fotos",
       "type": "n8n-nodes-sprout-social.sproutSocial",
       "typeVersion": 2,
       "position": [260, 0],
-      "notes": "Selecciona tu credencial, cuenta, calendario y perfiles. Usa la URL de prueba del formulario. Cada envío crea un borrador real.",
+      "notes": "Selecciona tu credencial, cuenta, calendario y perfiles. Puedes adjuntar varias fotos en un envío. Cada envío crea un borrador real.",
       "notesInFlow": true
     }
   ],
   "connections": {
-    "Subir foto": {
+    "Subir fotos": {
       "main": [
         [
           {
-            "node": "Crear borrador con foto",
+            "node": "Crear borrador con fotos",
             "type": "main",
             "index": 0
           }

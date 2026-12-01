@@ -35,7 +35,9 @@ Las rutas abreviadas de esta tabla usan el prefijo `/v1/{customerId}`. La operac
 
 La operación **Upload Multipart** (`uploadMultipart`) agrupa inicio, partes y finalización en n8n usando las rutas de medios de la tabla.
 
-En **Create Draft**, una foto binaria o por URL pasa por **Upload Media** antes de crear el borrador. El contrato de publicación de Sprout acepta `media_id` y `media_type` para adjuntar fotos. `tag_ids` aplica etiquetas internas al borrador. La API pública carece de campos documentados para guardar texto alternativo o etiquetar personas dentro de una foto de X. El texto alternativo se puede añadir al borrador desde Sprout Compose. [Referencia de publicación](https://api.sproutsocial.com/docs/#requests---publishing-post-endpoints) · [Texto alternativo en Sprout Compose](https://support.sproutsocial.com/hc/en-us/articles/360048295771-How-do-I-add-alt-text-to-my-images)
+En **Create Draft**, cada foto binaria o por URL pasa por **Upload Media** antes de crear el borrador. El contrato de publicación acepta una lista `media` en la que cada foto lleva su `media_id` y el tipo `PHOTO`. El orden de la lista determina el orden de los adjuntos. Sprout puede omitir perfiles si las fotos exceden los límites de su red. [Referencia de publicación](https://api.sproutsocial.com/docs/#requests---publishing-post-endpoints) · [Límites de imágenes por red](https://support.sproutsocial.com/hc/en-us/articles/49485764377229-Image-Requirements-per-Network-with-Sprout-Publishing)
+
+`tag_ids` aplica etiquetas internas al borrador. La API pública carece de campos documentados para guardar texto alternativo o etiquetar personas dentro de una foto de X. El texto alternativo se puede añadir al borrador desde Sprout Compose. [Referencia de publicación](https://api.sproutsocial.com/docs/#requests---publishing-post-endpoints) · [Texto alternativo en Sprout Compose](https://support.sproutsocial.com/hc/en-us/articles/360048295771-How-do-I-add-alt-text-to-my-images)
 
 ## Acceso, cuotas y errores
 
