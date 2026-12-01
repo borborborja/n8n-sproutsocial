@@ -20,10 +20,10 @@
     ],
     "nodes": ["dist/nodes/SproutSocial/SproutSocial.node.js"]
   },
-  "peerDependencies": { "n8n-workflow": ">=2.49.7 <4" },
+  "peerDependencies": { "n8n-workflow": ">=2.49.6 <4" },
   "devDependencies": {
     "@types/node": "^22.15.0",
-    "n8n-workflow": "2.49.7",
+    "n8n-workflow": "2.49.6",
     "typescript": "^5.9.3"
   }
 }
