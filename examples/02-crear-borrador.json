@@ -1,0 +1,48 @@
+{
+  "name": "Sprout Social · Crear un borrador de prueba",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "bf9cc19d-68ca-4cae-84d0-38610bf863fe",
+      "name": "Ejecutar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "authentication": "apiToken",
+        "resource": "publishing",
+        "operation": "createDraft",
+        "customerId": "CUSTOMER_ID",
+        "groupId": "GROUP_ID",
+        "profileIds": "PROFILE_ID",
+        "draftText": "Borrador de prueba creado desde n8n.",
+        "responseMode": "nativeResponse"
+      },
+      "id": "2dc56d11-2c2d-408a-9b83-c4d929f75240",
+      "name": "Crear borrador de prueba",
+      "type": "n8n-nodes-sprout-social.sproutSocial",
+      "typeVersion": 1,
+      "position": [260, 0],
+      "notes": "Esta operación crea un borrador real. Sustituye los tres IDs por los de un cliente, un grupo de pruebas y un perfil de ese grupo. Revisa el texto antes de ejecutar.",
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "Ejecutar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Crear borrador de prueba",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

@@ -1,0 +1,42 @@
+{
+  "name": "Sprout Social · Listar clientes",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "19999c8b-ee01-47a2-929a-091d82df9072",
+      "name": "Ejecutar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "authentication": "apiToken",
+        "resource": "metadata",
+        "operation": "getCustomers",
+        "responseMode": "items"
+      },
+      "id": "a0ef9575-af84-410b-91a6-f1ffa1add4ef",
+      "name": "Sprout Social",
+      "type": "n8n-nodes-sprout-social.sproutSocial",
+      "typeVersion": 1,
+      "position": [260, 0]
+    }
+  ],
+  "connections": {
+    "Ejecutar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Sprout Social",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}
