@@ -20,15 +20,10 @@ import {
 	rows,
 	SproutHttpError,
 } from './api';
-import type { ApiResponse, Request } from './api';
-import { readMedia, uploadMedia } from './media';
+import type { ApiRequest, ApiResponse, Request } from './api';
+import { credentialNames, draftLoadOptions, profilesInDraftGroup } from './draftOptions';
+import { readMedia, uploadDraftPhoto, uploadMedia } from './media';
 import { buildOperationBody, operationDefinitions, operationProperties } from './operations';
-
-const credentialNames = {
-	apiToken: 'sproutSocialApi',
-	oauthClientCredentials: 'sproutSocialOAuth2ClientCredentialsApi',
-	oauthUser: 'sproutSocialOAuth2Api',
-} as const;
 
 const operations = Object.entries(operationDefinitions);
 const paginatedOps = operations.filter(([, operation]) => operation.pagination).map(([name]) => name);
@@ -174,13 +169,75 @@ function responseItems(result: ApiResponse | unknown[], raw: boolean): IDataObje
 	return [asItem(body)];
 }
 
+function draftTargets(body: Record<string, unknown>) {
+	const group = String(body.group_id ?? '');
+	const profiles = Array.isArray(body.customer_profile_ids) ? body.customer_profile_ids.map(String) : [];
+	if (!/^\d+$/.test(group) || !profiles.length || profiles.some((id) => !/^\d+$/.test(id))) {
+		throw new Error('Choose a calendar group and at least one profile for this draft.');
+	}
+	return { group, profiles };
+}
+
+async function validateDraftSelection(
+	request: Request,
+	credential: string,
+	customerId: unknown,
+	body: Record<string, unknown>,
+	cache: Map<string, unknown[]>,
+): Promise<void> {
+	const { group, profiles } = draftTargets(body);
+	const path = resolvePath(operationDefinitions.getProfiles.path, () => customerId);
+	const key = `${credential}:${path}`;
+	let available = cache.get(key);
+	if (!available) {
+		const profileResponse = await request({ method: 'GET', path, retry: true });
+		available = rows(profileResponse.body) ?? [];
+		cache.set(key, available);
+	}
+	const idsInGroup = new Set(profilesInDraftGroup(available, group).map((profile) => String(profile.customer_profile_id)));
+	if (profiles.some((id) => !idsInGroup.has(id))) {
+		throw new Error('Select profiles that belong to the chosen calendar group. Refresh the profile list if the group changed.');
+	}
+}
+
+async function sendDraft(
+	context: IExecuteFunctions,
+	index: number,
+	request: Request,
+	call: ApiRequest,
+	customerId: unknown,
+	body: Record<string, unknown>,
+	read: (name: string, fallback?: unknown) => unknown,
+): Promise<ApiResponse> {
+	const payload = { ...body, is_draft: true };
+	const source = read('photoSource', 'none');
+	if (source === 'none') return request({ ...call, body: payload });
+	if (source !== 'binary' && source !== 'url') throw new Error('Choose a valid photo source.');
+	draftTargets(body);
+	const attachments = body.media ?? [];
+	if (!Array.isArray(attachments)) throw new Error('Existing draft media must be a JSON array.');
+	const uploadPath = resolvePath(operationDefinitions.uploadMedia.path, () => customerId);
+	const property = String(read('photoBinaryPropertyName', 'data'));
+	const url = source === 'url' ? String(read('photoUrl', '')) : undefined;
+	const mediaId = await uploadDraftPhoto(context, index, request, uploadPath, property, url);
+	try {
+		return await request({ ...call, body: { ...payload, media: [...attachments, { media_id: mediaId, media_type: 'PHOTO' }] } });
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		throw new Error(`Draft creation did not complete after uploading photo ${mediaId}. ${detail}`, { cause: error });
+	}
+}
+
 export class SproutSocial implements INodeType {
+	methods = { loadOptions: draftLoadOptions };
+
 	description: INodeTypeDescription = {
 		displayName: 'Sprout Social',
 		name: 'sproutSocial',
 		icon: 'fa:share-alt',
 		group: ['transform'],
-		version: 1,
+		version: [1, 2],
+		defaultVersion: 2,
 		description: 'Use the Sprout Social public API',
 		defaults: { name: 'Sprout Social' },
 		inputs: [NodeConnectionTypes.Main],
@@ -196,11 +253,14 @@ export class SproutSocial implements INodeType {
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
 		const results: INodeExecutionData[] = [];
 		const customers = new Map<string, ApiResponse>();
+		const draftProfiles = new Map<string, unknown[]>();
 		for (const [index] of this.getInputData().entries()) {
 			try {
 				const read = (name: string, fallback?: unknown) => this.getNodeParameter(name, index, fallback);
 				const authentication = String(read('authentication', 'apiToken'));
-				const credential = credentialNames[authentication as keyof typeof credentialNames];
+				const credential = Object.hasOwn(credentialNames, authentication)
+					? credentialNames[authentication as keyof typeof credentialNames]
+					: undefined;
 				if (!credential) throw new Error('Choose a Sprout Social authentication method.');
 				const operation = String(read('operation'));
 				const definition = Object.hasOwn(operationDefinitions, operation) ? operationDefinitions[operation] : undefined;
@@ -247,8 +307,12 @@ export class SproutSocial implements INodeType {
 					response = await completeMedia(request, path, waitSeconds, signal);
 				} else if (definition.kind === 'json') {
 					const payload = { ...buildOperationBody(operation, read), ...parseAdvancedBody(read('advancedBody', '{}')) };
-					if (operation === 'createDraft') payload.is_draft = true;
-					if (definition.pagination) {
+					if (operation === 'createDraft') {
+						if (read('selectionMode', 'id') === 'list') {
+							await validateDraftSelection(request, credential, customerId, payload, draftProfiles);
+						}
+						response = await sendDraft(this, index, request, call, customerId, payload, read);
+					} else if (definition.pagination) {
 						const requested = String(read('postPaginationMode', 'page'));
 						let mode: 'page' | 'cursor' | 'guidAsc' | 'guidDesc' = definition.pagination;
 						if (definition.supportsGuidCursor) {

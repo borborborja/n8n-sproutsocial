@@ -31,13 +31,13 @@ const documentedRoutes = {
 	getCases: 'POST /v1/{customerId}/cases/filter',
 };
 
-function resolveParameters(resource, operation, parameters = {}) {
+function resolveParameters(resource, operation, parameters = {}, typeVersion = 1) {
 	return NodeHelpers.getNodeParameters(
 		operationProperties,
 		{ resource, operation, ...parameters },
 		true,
 		false,
-		null,
+		{ typeVersion },
 		null,
 	);
 }
@@ -55,19 +55,21 @@ test('every official route has an operation and every operation appears in the n
 	assert.equal(uploadMultipart.kind, 'multipart');
 	assert.equal(uploadMultipart.path, definitions.startMultipartUpload.path);
 
-	const shown = [];
-	for (const menu of operationProperties.filter(({ name }) => name === 'operation')) {
-		const [resource] = menu.displayOptions.show.resource;
-		for (const { value } of menu.options) {
-			const parameters = resolveParameters(resource, value);
-			assert.equal(parameters.operation, value);
-			for (const [, token] of operationDefinitions[value].path.matchAll(/\{(\w+)\}/g)) {
-				assert.ok(Object.hasOwn(parameters, token), `${value} must expose its ${token} path parameter`);
+	for (const typeVersion of [1, 2]) {
+		const shown = [];
+		for (const menu of operationProperties.filter(({ name }) => name === 'operation')) {
+			const [resource] = menu.displayOptions.show.resource;
+			for (const { value } of menu.options) {
+				const parameters = resolveParameters(resource, value, {}, typeVersion);
+				assert.equal(parameters.operation, value);
+				for (const [, token] of operationDefinitions[value].path.matchAll(/\{(\w+)\}/g)) {
+					assert.ok(Object.hasOwn(parameters, token), `${value} must expose its ${token} path parameter in v${typeVersion}`);
+				}
+				shown.push(value);
 			}
-			shown.push(value);
 		}
+		assert.deepEqual(shown.sort(), Object.keys(operationDefinitions).sort());
 	}
-	assert.deepEqual(shown.sort(), Object.keys(operationDefinitions).sort());
 });
 
 test('n8n resolves dependent operation fields and hides unrelated parameters', () => {
@@ -97,6 +99,71 @@ test('n8n resolves dependent operation fields and hides unrelated parameters', (
 		mediaUrl: 'https://example.test/a.jpg',
 	}).mediaUrl, 'https://example.test/a.jpg');
 	assert.equal(resolveParameters('media', 'uploadMediaPart').mediaSource, undefined);
+});
+
+test('draft editor maintains v1 IDs and loads v2 pickers for the selected calendar', () => {
+	const legacy = resolveParameters('publishing', 'createDraft', {
+		customerId: '4', groupId: '5', profileIds: '6, 7', tagIds: '8', scheduledTimes: '2027-01-01T10:00:00Z',
+	});
+	assert.equal(legacy.selectionMode, undefined);
+	assert.equal(legacy.profileIds, '6, 7');
+	assert.equal(legacy.scheduledTimes, '2027-01-01T10:00:00Z');
+	assert.equal(legacy.scheduledDates, undefined);
+
+	const dates = { times: [{ dateTime: '2027-01-01T11:00:00+01:00' }] };
+	const picked = resolveParameters('publishing', 'createDraft', {
+		customerId: '4', groupId: '5', profileIds: ['6', '7'], tagIds: ['8'], scheduledDates: dates,
+	}, 2);
+	assert.equal(picked.selectionMode, 'list');
+	assert.equal(picked.draftNetwork, 'all');
+	assert.deepEqual(picked.profileIds, ['6', '7']);
+	assert.deepEqual(picked.tagIds, ['8']);
+	assert.deepEqual(picked.scheduledDates, dates);
+	assert.equal(picked.scheduledTimes, undefined);
+
+	const unselected = resolveParameters('publishing', 'createDraft', {}, 2);
+	assert.equal(unselected.profileIds, undefined);
+	assert.equal(unselected.draftNetwork, undefined);
+	const manual = resolveParameters('publishing', 'createDraft', {
+		selectionMode: 'id', customerId: '4', groupId: '5', profileIds: '6, 7',
+	}, 2);
+	assert.equal(manual.customerId, '4');
+	assert.equal(manual.profileIds, '6, 7');
+	assert.equal(manual.draftNetwork, undefined);
+
+	const visible = operationProperties.filter(property => NodeHelpers.displayParameter(picked, property, { typeVersion: 2 }));
+	assert.deepEqual(visible.filter(property => property.typeOptions?.loadOptionsMethod).map(property => [property.name, property.type, property.typeOptions.loadOptionsMethod]), [
+		['customerId', 'options', 'getDraftCustomers'],
+		['groupId', 'options', 'getDraftGroups'],
+		['draftNetwork', 'options', 'getDraftNetworks'],
+		['profileIds', 'multiOptions', 'getDraftProfiles'],
+		['tagIds', 'multiOptions', 'getDraftTags'],
+	]);
+});
+
+test('draft photo options show only the applicable source field', () => {
+	const none = resolveParameters('publishing', 'createDraft', {}, 2);
+	assert.equal(none.photoSource, 'none');
+	assert.equal(none.photoBinaryPropertyName, undefined);
+	assert.equal(none.photoUrl, undefined);
+	const binary = resolveParameters('publishing', 'createDraft', { photoSource: 'binary' }, 2);
+	assert.equal(binary.photoBinaryPropertyName, 'data');
+	assert.equal(binary.photoUrl, undefined);
+	const url = resolveParameters('publishing', 'createDraft', {
+		photoSource: 'url', photoUrl: 'https://example.test/a.jpg',
+	}, 2);
+	assert.equal(url.photoUrl, 'https://example.test/a.jpg');
+	assert.equal(url.photoBinaryPropertyName, undefined);
+	assert.equal(resolveParameters('analytics', 'getPostAnalytics', {}, 2).photoSource, undefined);
+
+	const notice = operationProperties.find(property => property.name === 'xPhotoAltNotice');
+	const xDraft = resolveParameters('publishing', 'createDraft', {
+		groupId: '5', draftNetwork: 'twitter', photoSource: 'binary',
+	}, 2);
+	assert.equal(notice.type, 'notice');
+	assert.equal(NodeHelpers.displayParameter(xDraft, notice, { typeVersion: 2 }), true);
+	assert.equal(NodeHelpers.displayParameter({ ...xDraft, draftNetwork: 'instagram' }, notice, { typeVersion: 2 }), false);
+	assert.equal(NodeHelpers.displayParameter({ ...xDraft, photoSource: 'none' }, notice, { typeVersion: 2 }), false);
 });
 
 test('analytics sends exact API names and preserves filter expressions containing commas', () => {
@@ -215,6 +282,21 @@ test('draft forms serialize identifiers, future delivery, and ordered media with
 		is_draft: true,
 		customer_profile_ids: [12],
 	});
+	assert.deepEqual(requestBody('createDraft', {
+		groupId: '5',
+		profileIds: ['6', '7'],
+		tagIds: ['8'],
+		scheduledDates: { times: [
+			{ dateTime: '2027-01-01T11:00:00+01:00' },
+			{ dateTime: '2027-01-02T05:30:00-05:00' },
+		] },
+	}), {
+		is_draft: true,
+		group_id: 5,
+		customer_profile_ids: [6, 7],
+		tag_ids: [8],
+		delivery: { type: 'SCHEDULED', scheduled_times: ['2027-01-01T10:00:00.000Z', '2027-01-02T10:30:00.000Z'] },
+	});
 });
 
 test('invalid guided values point to the parameter that needs correction', () => {
@@ -229,5 +311,9 @@ test('invalid guided values point to the parameter that needs correction', () =>
 	assert.throws(
 		() => requestBody('createDraft', { draftMedia: '{}' }),
 		/Media JSON must be an array/,
+	);
+	assert.throws(
+		() => requestBody('createDraft', { scheduledDates: { times: [{ dateTime: 'invalid' }] } }),
+		/Each scheduled time needs a valid date and time/,
 	);
 });

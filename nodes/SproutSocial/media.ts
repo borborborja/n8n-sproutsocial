@@ -65,6 +65,29 @@ export async function uploadMedia(
 	return request({ ...call, ...form, retry: operation === 'uploadMediaPart' });
 }
 
+export async function uploadDraftPhoto(
+	context: IExecuteFunctions,
+	index: number,
+	request: Request,
+	path: string,
+	property: string,
+	url?: string,
+): Promise<string> {
+	const media = readMedia(context, index, property, url);
+	if ('metadata' in media) {
+		const mimeType = media.metadata.mimeType?.toLowerCase();
+		if (mimeType && mimeType !== 'application/octet-stream' && !mimeType.startsWith('image/')) {
+			throw new Error('Photo Binary Property must contain an image.');
+		}
+	}
+	const response = await uploadMedia(request, { method: 'POST', path }, media, 'uploadMedia', 0);
+	const mediaId = record(rows(response.body)?.[0]).media_id ?? record(response.body).media_id;
+	if (typeof mediaId !== 'string' || !mediaId.trim()) {
+		throw new Error('Sprout did not return a media ID for the uploaded photo. The draft was not created.');
+	}
+	return mediaId;
+}
+
 async function uploadParts(request: Request, call: ApiRequest, media: Exclude<Media, { url: string }>): Promise<string> {
 	let submissionId: string | undefined;
 	let part = 1;

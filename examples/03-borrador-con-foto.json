@@ -1,0 +1,70 @@
+{
+  "name": "Sprout Social · Crear un borrador con foto",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Borrador de Sprout Social",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Texto del borrador",
+              "fieldName": "caption",
+              "fieldType": "textarea"
+            },
+            {
+              "fieldLabel": "Foto",
+              "fieldName": "photo",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".jpg,.jpeg,.png,.gif,.webp",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "4e37967d-a0b8-488b-b65e-00229e08066e",
+      "name": "Subir foto",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.4,
+      "position": [0, 0],
+      "webhookId": "37462df4-d81b-48d3-83a8-f8047f0676ff"
+    },
+    {
+      "parameters": {
+        "authentication": "apiToken",
+        "resource": "publishing",
+        "operation": "createDraft",
+        "selectionMode": "list",
+        "draftText": "={{ $json.caption || '' }}",
+        "photoSource": "binary",
+        "photoBinaryPropertyName": "photo",
+        "responseMode": "nativeResponse"
+      },
+      "id": "22a70f98-3257-478f-8841-fc733b275e8f",
+      "name": "Crear borrador con foto",
+      "type": "n8n-nodes-sprout-social.sproutSocial",
+      "typeVersion": 2,
+      "position": [260, 0],
+      "notes": "Selecciona tu credencial, cuenta, calendario y perfiles. Usa la URL de prueba del formulario. Cada envío crea un borrador real.",
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "Subir foto": {
+      "main": [
+        [
+          {
+            "node": "Crear borrador con foto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

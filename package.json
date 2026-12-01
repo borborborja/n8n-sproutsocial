@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-sprout-social",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Self-hosted n8n node for the Sprout Social public API",
   "keywords": ["n8n-community-node-package", "sprout-social"],

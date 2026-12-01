@@ -21,7 +21,7 @@ Descarga el `.tgz` de la release de GitHub. Como usuario que ejecuta n8n, instal
 ```bash
 mkdir -p "$HOME/.n8n/nodes"
 cd "$HOME/.n8n/nodes"
-npm install --ignore-scripts --legacy-peer-deps /ruta/al/n8n-nodes-sprout-social-0.1.0.tgz
+npm install --ignore-scripts --legacy-peer-deps /ruta/al/n8n-nodes-sprout-social-0.2.0.tgz
 ```
 
 Reinicia n8n y busca **Sprout Social** en el selector de nodos. La instancia debe tener habilitada la carga de paquetes comunitarios. Si usa otro directorio de datos, utiliza su carpeta `nodes`. En modo cola, usa el mismo paquete y versión en todos los procesos de n8n que cargan o ejecutan workflows. Este método conserva el tipo `n8n-nodes-sprout-social.sproutSocial`, que usan los ejemplos. [Instalación manual en n8n](https://docs.n8n.io/integrations/community-nodes/installation-and-management/manual-installation.md).
@@ -55,7 +55,16 @@ Selecciona la credencial en el nodo y ejecuta **Metadata → Get Customers**. Ca
 ## Probar los ejemplos
 
 1. Importa [Listar clientes](examples/01-listar-clientes.json) en n8n, abre el nodo **Sprout Social**, selecciona tu método de autenticación y asigna la credencial. Ejecuta el workflow manualmente. Esta consulta es de solo lectura y no requiere configurar un cliente de antemano.
-2. Para probar Publishing, importa [Crear un borrador de prueba](examples/02-crear-borrador.json). Sustituye `CUSTOMER_ID`, `GROUP_ID` y `PROFILE_ID` por los IDs de un cliente, un grupo de pruebas y un perfil de ese grupo. Puedes obtener los IDs mediante **Metadata → Get Customers**, **Get Groups** y **Get Profiles**. Revisa el texto y selecciona la credencial antes de ejecutar. Este ejemplo crea un borrador real en Sprout Social. Cada nueva ejecución puede crear otro borrador.
+2. Para probar Publishing, importa [Crear un borrador de prueba](examples/02-crear-borrador.json). Selecciona tu credencial, cuenta, calendario o grupo y perfiles de prueba. Revisa el texto antes de ejecutar. Cada ejecución puede crear un borrador real en Sprout Social.
+3. Para cargar una foto desde el navegador, importa [Crear un borrador con foto](examples/03-borrador-con-foto.json), configura el nodo de Sprout y abre la URL de prueba de **Subir foto**. El formulario envía el archivo al campo binario `photo`. Cada envío puede crear un borrador real en Sprout Social.
+
+## Crear borradores con fotos
+
+En **Publishing → Create Draft**, selecciona la cuenta, el calendario o grupo, la red y uno o más perfiles conectados. La red filtra la lista de perfiles. Puedes seleccionar etiquetas internas de Sprout y fechas opcionales. Usa **Select By → By ID** cuando el workflow reciba los identificadores de otro nodo. Los workflows existentes que usan la versión 1 conservan sus campos originales.
+
+En **Photo Source**, elige **Binary Input** para adjuntar el archivo que llega de otro nodo, o **Public URL** para que Sprout descargue la imagen. Si utilizas un formulario, configura **Photo Binary Property** con el nombre del campo de archivo. El nodo sube la foto y la adjunta al borrador en la misma ejecución. [Carga de medios en la API de Sprout](https://api.sproutsocial.com/docs/#simple-media-upload)
+
+Para una foto de X, añade el texto alternativo al borrador en **Sprout Compose**. Abre el icono del lápiz en la imagen y elige **Add Alt Text**. La API pública de Sprout carece de campos documentados para guardar el texto alternativo o etiquetar personas dentro de una foto de X. **Tags** aplica las etiquetas internas de Sprout al borrador. [Texto alternativo en Sprout Compose](https://support.sproutsocial.com/hc/en-us/articles/360048295771-How-do-I-add-alt-text-to-my-images) · [Referencia de publicación](https://api.sproutsocial.com/docs/#requests---publishing-post-endpoints)
 
 ## Resultados, paginación y archivos
 

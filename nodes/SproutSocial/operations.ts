@@ -194,6 +194,18 @@ function textParameter(
 	};
 }
 
+const draftV1 = { operation: ['createDraft'], '@version': [1] };
+const draftV2 = { operation: ['createDraft'], '@version': [2] };
+const draftFromList = { ...draftV2, selectionMode: ['list'] };
+const draftWithCalendar = { ...draftFromList, groupId: [{ _cnd: { exists: true as const } }] };
+const draftById = { ...draftV2, selectionMode: ['id'] };
+
+function draftIdFields(displayName: string, name: string, options: Partial<INodeProperties>): INodeProperties[] {
+	return [draftV1, draftById].map((show) =>
+		textParameter(displayName, name, ['createDraft'], { ...options, displayOptions: { show } }),
+	);
+}
+
 function operationsWith(field: string): string[] {
 	return Object.keys(operationDefinitions).filter((operation) =>
 		operationDefinitions[operation].bodyParameters?.includes(field),
@@ -262,10 +274,35 @@ export const operationProperties: INodeProperties[] = [
 	operationMenu('message', inbox, 'getInboxMessages'),
 	operationMenu('metadata', metadata, 'getCustomers'),
 	operationMenu('publishing', publishing, 'createDraft'),
-	textParameter('Customer ID', 'customerId', Object.keys(operationDefinitions).filter((name) => name !== 'getCustomers'), {
+	{
+		displayName: 'Select Targets',
+		name: 'selectionMode',
+		type: 'options',
+		noDataExpression: true,
+		default: 'list',
+		options: [
+			{ name: 'From Lists', value: 'list' },
+			{ name: 'By ID', value: 'id' },
+		],
+		displayOptions: { show: draftV2 },
+	},
+	textParameter('Customer ID', 'customerId', Object.keys(operationDefinitions).filter((name) => name !== 'getCustomers' && name !== 'createDraft'), {
 		placeholder: '123456',
 		description: 'Numeric customer ID returned by Get Customers. Leave blank to use the only customer available to the credential.',
 	}),
+	...draftIdFields('Customer ID', 'customerId', {
+		placeholder: '123456',
+		description: 'Numeric customer ID returned by Get Customers. Leave blank to use the only customer available to the credential.',
+	}),
+	{
+		displayName: 'Account',
+		name: 'customerId',
+		type: 'options',
+		default: '',
+		typeOptions: { loadOptionsMethod: 'getDraftCustomers', loadOptionsDependsOn: ['authentication'] },
+		displayOptions: { show: draftFromList },
+		description: 'Sprout account. Leave blank if the credential has access to a single account.',
+	},
 	textParameter('Topic ID', 'topicId', ['getListeningMessages', 'getListeningMetrics'], {
 		required: true,
 		description: 'ID returned by Get Topics',
@@ -397,26 +434,119 @@ export const operationProperties: INodeProperties[] = [
 		displayOptions: { show: { operation: ['getListeningMetrics'] } },
 		description: 'Maximum rows in the metrics response. Use 0 for the API default of 50.',
 	},
-	textParameter('Group ID', 'groupId', ['createDraft'], {
+	...draftIdFields('Group ID', 'groupId', {
 		placeholder: '12345',
 		description: 'ID of the Sprout group containing all of the draft’s target profiles',
 	}),
-	textParameter('Customer Profile IDs', 'profileIds', ['createDraft'], {
+	{
+		displayName: 'Calendar / Group',
+		name: 'groupId',
+		type: 'options',
+		default: '',
+		required: true,
+		typeOptions: { loadOptionsMethod: 'getDraftGroups', loadOptionsDependsOn: ['authentication', 'customerId'] },
+		displayOptions: { show: draftFromList },
+		description: 'Group whose Sprout Publishing Calendar will receive the draft',
+	},
+	{
+		displayName: 'Network',
+		name: 'draftNetwork',
+		type: 'options',
+		default: 'all',
+		typeOptions: { loadOptionsMethod: 'getDraftNetworks', loadOptionsDependsOn: ['authentication', 'customerId', 'groupId'] },
+		displayOptions: { show: draftWithCalendar },
+		description: 'Filter the connected profiles shown below by social network',
+	},
+	...draftIdFields('Customer Profile IDs', 'profileIds', {
 		placeholder: '1234, 5678',
 		description: 'Target profile IDs from the same group. Separate IDs with commas or line breaks, or provide a JSON array.',
 	}),
+	{
+		displayName: 'Profiles',
+		name: 'profileIds',
+		type: 'multiOptions',
+		default: [],
+		required: true,
+		typeOptions: { loadOptionsMethod: 'getDraftProfiles', loadOptionsDependsOn: ['authentication', 'customerId', 'groupId', 'draftNetwork'] },
+		displayOptions: { show: draftWithCalendar },
+		description: 'One or more connected profiles in the selected calendar group',
+	},
 	textParameter('Text', 'draftText', ['createDraft'], {
 		typeOptions: { rows: 4 },
 		description: 'The text of the draft. Whether text is required depends on the social network and the media included.',
 	}),
-	textParameter('Tag IDs', 'tagIds', ['createDraft'], {
+	...draftIdFields('Tag IDs', 'tagIds', {
 		placeholder: '123, 456',
 		description: 'Optional tag IDs separated with commas or line breaks, or supplied as a JSON array',
 	}),
+	{
+		displayName: 'Tags',
+		name: 'tagIds',
+		type: 'multiOptions',
+		default: [],
+		typeOptions: { loadOptionsMethod: 'getDraftTags', loadOptionsDependsOn: ['authentication', 'customerId', 'groupId'] },
+		displayOptions: { show: draftWithCalendar },
+		description: 'Optional Sprout labels for the draft, available to the selected calendar group',
+	},
 	textParameter('Scheduled Times', 'scheduledTimes', ['createDraft'], {
 		placeholder: '2027-01-01T10:00:00Z',
+		displayOptions: { show: draftV1 },
 		description: 'Optional future UTC timestamps separated by commas or line breaks, or supplied as a JSON array. The post remains a draft.',
 	}),
+	{
+		displayName: 'Scheduled Times',
+		name: 'scheduledDates',
+		type: 'fixedCollection',
+		default: {},
+		placeholder: 'Add Scheduled Time',
+		typeOptions: { multipleValues: true },
+		displayOptions: { show: draftV2 },
+		description: 'Optional future times in the Sprout calendar. The post remains a draft.',
+		options: [{
+			name: 'times',
+			displayName: 'Scheduled Time',
+			values: [{
+				displayName: 'Date and Time',
+				name: 'dateTime',
+				type: 'dateTime',
+				default: '',
+				required: true,
+			}],
+		}],
+	},
+	{
+		displayName: 'Photo Source',
+		name: 'photoSource',
+		type: 'options',
+		default: 'none',
+		options: [
+			{ name: 'None', value: 'none' },
+			{ name: 'Binary Input', value: 'binary' },
+			{ name: 'Public URL', value: 'url' },
+		],
+		displayOptions: { show: { operation: ['createDraft'] } },
+		description: 'Upload a photo from the input item or a public URL and attach it to the draft',
+	},
+	textParameter('Photo Binary Property', 'photoBinaryPropertyName', ['createDraft'], {
+		default: 'data',
+		required: true,
+		typeOptions: { binaryDataProperty: true },
+		displayOptions: { show: { operation: ['createDraft'], photoSource: ['binary'] } },
+		description: 'Name of the binary input field containing the photo',
+	}),
+	textParameter('Photo URL', 'photoUrl', ['createDraft'], {
+		required: true,
+		placeholder: 'https://example.com/image.jpg',
+		displayOptions: { show: { operation: ['createDraft'], photoSource: ['url'] } },
+		description: 'Public HTTP or HTTPS address from which Sprout can download the photo',
+	}),
+	{
+		displayName: 'Add alt text to X photos in Sprout Compose after the draft is created.',
+		name: 'xPhotoAltNotice',
+		type: 'notice',
+		default: '',
+		displayOptions: { show: { ...draftWithCalendar, draftNetwork: ['twitter'], photoSource: ['binary', 'url'] } },
+	},
 	textParameter('Media JSON', 'draftMedia', ['createDraft'], {
 		type: 'json',
 		placeholder: '[{"media_id":"…","media_type":"PHOTO"}]',
@@ -465,13 +595,29 @@ function publishingIds(value: unknown, name: string): number[] {
 	return items.map((item: unknown) => positiveInteger(item, name));
 }
 
+function draftScheduledTimes(read: ParameterReader): string[] {
+	const selected = read('scheduledDates', {});
+	if (selected && typeof selected === 'object' && 'times' in selected) {
+		if (!Array.isArray(selected.times)) throw new Error('Scheduled Times must be a list of dates.');
+		if (selected.times.length > 0) {
+			return selected.times.map((item: unknown) => {
+				const value = item && typeof item === 'object' && 'dateTime' in item ? item.dateTime : undefined;
+				const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
+				if (Number.isNaN(timestamp)) throw new Error('Each scheduled time needs a valid date and time.');
+				return new Date(timestamp).toISOString();
+			});
+		}
+	}
+	return parseList(read('scheduledTimes', ''), 'Scheduled Times', /[,\n]+/);
+}
+
 function buildDraftBody(read: ParameterReader): Record<string, unknown> {
 	const body: Record<string, unknown> = { is_draft: true };
 	const group = read('groupId', '');
 	const profiles = publishingIds(read('profileIds', ''), 'Customer Profile IDs');
 	const tags = publishingIds(read('tagIds', ''), 'Tag IDs');
 	const text = read('draftText', '');
-	const scheduledTimes = parseList(read('scheduledTimes', ''), 'Scheduled Times', /[,\n]+/);
+	const scheduledTimes = draftScheduledTimes(read);
 	const media = read('draftMedia', '');
 	if (typeof group === 'number' || (typeof group === 'string' && group.trim())) {
 		body.group_id = positiveInteger(group, 'Group ID');
